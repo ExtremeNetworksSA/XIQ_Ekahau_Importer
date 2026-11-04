@@ -41,8 +41,9 @@ class Ekahau:
 
     def exportFile(self):
         data = {}
-        itemList = ['project', 'buildings', 'floorPlans', 'accessPoints', 'buildingFloors', 'floorTypes', 'images', 'notes', 'tagKeys', 'deviceProfiles']
+        itemList = ['project', 'buildings', 'floorPlans', 'accessPoints', 'buildingFloors', 'floorTypes', 'images', 'notes', 'tagKeys', 'deviceProfiles', 'wallTypes', 'wallSegments', 'wallPoints']
         self.buildingexists = True
+        self.tagKeysExist = True
         # Unzip Ekahau folder in to a created 'project' directory
         try:
             with ZipFile(self.filename, 'r') as zip:
@@ -73,7 +74,10 @@ class Ekahau:
                 if item == 'buildings' or item == 'buildingFloors':
                     self.buildingexists = False
                     continue
-                elif item == 'notes' or item == 'tagKeys':
+                elif item == 'tagKeys':
+                    self.tagKeysExist = False
+                    continue
+                elif item == 'notes':
                     continue
                 else:
                     logger.error(f"{item}.json file does not exist")
@@ -89,22 +93,32 @@ class Ekahau:
                 ap_data.append(ap)
         data['accessPoints']['accessPoints'] = ap_data
 
-        #TODO Need to set these values - 'notes', 'tagKeys', 'deviceProfiles'
+        #TODO Need to set these values - 'notes', 'deviceProfiles'
         self.project_info = data['project']['project']
         if self.buildingexists:
-            self.building_df = pd.DataFrame(data['buildings']['buildings'])
-            self.building_df = self.building_df.set_index('id')
-        self.floorPlans_df = pd.DataFrame(data['floorPlans']['floorPlans'])
-        self.floorPlans_df = self.floorPlans_df.set_index('id')
-        self.ap_df = pd.DataFrame(data['accessPoints']['accessPoints'])
-        self.ap_df = self.ap_df.set_index('id')
+            self.building_df = pd.DataFrame(data['buildings']['buildings']).set_index('id')
+        self.floorPlans_df = pd.DataFrame(data['floorPlans']['floorPlans']).set_index('id')
+        self.ap_df = pd.DataFrame(data['accessPoints']['accessPoints']).set_index('id')
         if self.buildingexists:
-            self.buildingFloors_df = pd.DataFrame(data['buildingFloors']['buildingFloors'])
-            self.buildingFloors_df = self.buildingFloors_df.set_index('id')
-        self.floorTypes_df = pd.DataFrame(data['floorTypes']['floorTypes'])
-        self.floorTypes_df = self.floorTypes_df.set_index('id')
-        self.images_df = pd.DataFrame(data['images']['images'])
-        self.images_df = self.images_df.set_index('id')
+            self.buildingFloors_df = pd.DataFrame(data['buildingFloors']['buildingFloors']).set_index('id')
+        self.floorTypes_df = pd.DataFrame(data['floorTypes']['floorTypes']).set_index('id')
+        self.images_df = pd.DataFrame(data['images']['images']).set_index('id')
+        # tags
+        if self.tagKeysExist:
+            for tag in data['tagKeys']['tagKeys']:
+                if tag['key'] == 'serialNumber':
+                    self.serialTagId = tag['id']
+                    self.serialInTags = True
+                    break
+            if not hasattr(self, 'serialTagId'):
+                log_msg = "Serial Number tag was not found in the Ekahau file."
+                logger.warning(log_msg)
+                print('\n' + log_msg)
+                self.serialInTags = False
+        # Walls
+        self.wallTypes_df = pd.DataFrame(data['wallTypes']['wallTypes']).set_index('id')
+        self.wallSegments_df = pd.DataFrame(data['wallSegments']['wallSegments']).set_index('id')
+        self.wallPoints_df = pd.DataFrame(data['wallPoints']['wallPoints']).set_index('id')
 
         self.__versionCheck()
 
@@ -208,7 +222,7 @@ class Ekahau:
             floorplan_name = 'FILE_TOO_BIG_' + floorplan_name
         return floorplan_name, width, height
 
-    def __updateAPCoord(self, floor_id, rawX,rawY):
+    def __updateCoord(self, floor_id, rawX,rawY):
         #get correct x,y coords
         x_scale = self.x_scale[floor_id]
         y_scale = self.y_scale[floor_id]
@@ -234,11 +248,11 @@ class Ekahau:
             x = (maxX - rawX) * metersPerUnit
             y = (maxY - rawY) * metersPerUnit
         
-        return x,y
+        return float(x), float(y)
         
     def __processEkahauData(self):
 
-        self.EkahauData = {'building':[],'floors':[],'aps':[]}
+        self.EkahauData = {'building':[],'floors':[],'aps':[],'wallTypes':[],'walls':{}}
 
         if self.buildingexists:
             # Building data
@@ -259,6 +273,22 @@ class Ekahau:
                     data['address']['address'] = 'Unknown'
                 self.EkahauData['building'].append(data)
 
+        # wall data
+        for wallType_id, row in self.wallTypes_df.iterrows():
+            if 'propagationProperties' in self.wallTypes_df:
+                attenuation = floor(row['propagationProperties'][0]['attenuationFactor'] * row['thickness'])
+            elif 'attenuationPerMeter' in self.wallTypes_df:
+                attenuation = floor(row['attenuationPerMeter'] * row['thickness'])
+            data = {
+                'wallType_id': wallType_id,
+                'name': row['name'],
+                'attenuation': attenuation,
+                "color": row['color'],
+                'xiq_wallType_id' : None,
+                'is_used': False
+            }
+            self.EkahauData['wallTypes'].append(data)
+
         # Floor data
         for floor_id, row in self.floorPlans_df.iterrows():
             # collect needed data
@@ -271,14 +301,12 @@ class Ekahau:
                 typeFilt = self.floorTypes_df['id'] = floorTypeId
                 if 'propagationProperties' in self.floorTypes_df:
                     propProperties = self.floorTypes_df.loc[typeFilt,'propagationProperties']
-                    floorAttenuation = propProperties[0]['attenuationFactor'] * floorThickness
+                    floorAttenuation = round(propProperties[0]['attenuationFactor'] * floorThickness, 1)
                 elif 'attenuationPerMeter' in self.floorTypes_df:
-                    floorAttenuation = self.floorTypes_df.loc[typeFilt, 'attenuationPerMeter'] * floorThickness
+                    floorAttenuation = round(self.floorTypes_df.loc[typeFilt, 'attenuationPerMeter'] * floorThickness, 1)
             else:
-                #TODO Figure out what to do about height - 
-                #TODO I could read in the simulatedRadios.json and find the 
-                #TODO most frequent height? check if radio is ceiling mounted.
-                floorHeight = 4
+                # If no building data, set default values
+                floorHeight = 2.7
                 buildingId = None
                 floorAttenuation = 15
             row.dropna(inplace=True)
@@ -309,10 +337,36 @@ class Ekahau:
                 "xiq_floor_id" : None
             }
             self.EkahauData['floors'].append(data)
-            
+
+        # wall segments 
+        for wallSegment_id, row in self.wallSegments_df.iterrows():
+            data = {'typeId': row['wallTypeId']}
+            # set walltype is_used flag to true
+            wall_type_lookup = {wt['wallType_id']: wt for wt in self.EkahauData['wallTypes']}
+            wall_type_id = row['wallTypeId']
+            if wall_type_id in wall_type_lookup:
+                wall_type_lookup[wall_type_id]['is_used'] = True
+
+            floorPlan_id = None
+            for count, wallPoint_id in enumerate(row['wallPoints'], start=1):
+                wallPoint = self.wallPoints_df.loc[wallPoint_id]
+                floorPlan_id = wallPoint['location']['floorPlanId']
+                # get cropped and rotated x,y coordinates
+                data[f'x{count}'], data[f'y{count}'] = self.__updateCoord(floorPlan_id, wallPoint['location']['coord']['x'], wallPoint['location']['coord']['y'])
+                if floorPlan_id not in self.EkahauData['walls']:
+                    self.EkahauData['walls'][floorPlan_id] = []
+            self.EkahauData['walls'][floorPlan_id].append(data)
+
         for ap_id, row in self.ap_df.iterrows():
             # collect needed data
-            if "::" in row['name']:
+            if self.serialInTags:
+                ap_name = row['name']
+                ap_sn = ''
+                for tag in row['tags']:
+                    if tag['tagKeyId'] == self.serialTagId:
+                        ap_sn = tag['value']
+                        break
+            elif "::" in row['name']:
                 ap_name, ap_sn = [x.strip() for x in row['name'].split("::")]
             else:
                 ap_name = row['name']
@@ -320,7 +374,7 @@ class Ekahau:
             ap_floor_id = (row['location']['floorPlanId'])
             rawX = row['location']['coord']['x']
             rawY = row['location']['coord']['y']
-            x,y = self.__updateAPCoord(ap_floor_id,rawX,rawY)
+            x,y = self.__updateCoord(ap_floor_id,rawX,rawY)
             
             data = {
                 'xiq_id': None,

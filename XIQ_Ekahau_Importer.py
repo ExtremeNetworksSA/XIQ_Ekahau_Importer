@@ -15,7 +15,6 @@ from app.ap_csv_importer import apSerialCSV
 from mapImportLogger import logger
 from app.xiq_exporter import XIQ
 current_dir = os.path.dirname(os.path.abspath(inspect.getfile(inspect.currentframe())))
-logger = logging.getLogger('MapImporter.Main')
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--external',action="store_true", help="Optional - adds External Account selection, to create floorplans and APs on external VIQ")
@@ -686,37 +685,131 @@ else:
             sys.stdout.write(GREEN)
             sys.stdout.write(f"Floor {floor['name']} was successfully created.\n\n")
             sys.stdout.write(RESET)
-            logger.info(log_msg)        
+            logger.info(log_msg)  
 
+sys.stdout.write(YELLOW)
+sys.stdout.write("\nYou can add devices to a Network Policy with the onboard\n")
+sys.stdout.write(RESET)
+network_policy_add = True
+response = yesNoLoop("Would you like to add the devices to a network policy?")
+if response == 'n':
+    network_policy_add = False
+    
 
-# Select Network Policy to use for devices
-validResponse = False
-while validResponse != True:
-    print("Would you like to select a network policy or search for a network policy?")
-    print("0 - Select from a list")
-    print("1 - Search by name")
-    selection = input(f"Please enter 0 - 1: ")
-    try:
-        selection = int(selection)
-    except:
-        sys.stdout.write(YELLOW)
-        sys.stdout.write("Please enter a valid response!!\n")
-        sys.stdout.write(RESET)
-        continue
-    if selection == 0:
-        np_id = getNPFromList()
-        validResponse = True
-    elif selection == 1:
-        np_id = getNPByName()
-        validResponse = True
+if network_policy_add:
+    # Select Network Policy to use for devices
+    validResponse = False
+    while validResponse != True:
+        print("Would you like to select a network policy or search for a network policy?")
+        print("0 - Select from a list")
+        print("1 - Search by name")
+        selection = input(f"Please enter 0 - 1: ")
+        try:
+            selection = int(selection)
+        except:
+            sys.stdout.write(YELLOW)
+            sys.stdout.write("Please enter a valid response!!\n")
+            sys.stdout.write(RESET)
+            continue
+        if selection == 0:
+            np_id = getNPFromList()
+            validResponse = True
+        elif selection == 1:
+            np_id = getNPByName()
+            validResponse = True
+        else:
+            sys.stdout.write(YELLOW)
+            sys.stdout.write("Please enter a valid response!!\n")
+            sys.stdout.write(RESET)
+
+# ADD WALLS TO FLOORS
+ek_wallType_df = pd.DataFrame(rawData['wallTypes'])
+ek_wall_data = rawData['walls']
+
+xiq_wallType_df = pd.DataFrame(x.collectWallTypes())
+
+for wallType_name in ek_wallType_df['name'].unique():
+    if wallType_name not in xiq_wallType_df['name'].unique():
+        filt = ek_wallType_df['name'] == wallType_name
+        wallType_data = ek_wallType_df.loc[filt].to_dict(orient='records')[0]
+        if not wallType_data['is_used']:
+            continue
+        del wallType_data['is_used']
+        del wallType_data['wallType_id']
+        del wallType_data['xiq_wallType_id']
+        xiq_wall_type_id = x.createWallType(wallType_data)
+        if xiq_wall_type_id != 0:
+            log_msg = f"Wall Type {wallType_name} was successfully created."
+            sys.stdout.write(GREEN)
+            sys.stdout.write(log_msg+'\n\n')
+            sys.stdout.write(RESET)
+            logger.info(log_msg)
+        ek_wallType_df.loc[filt, 'xiq_wallType_id'] = xiq_wall_type_id
     else:
-        sys.stdout.write(YELLOW)
-        sys.stdout.write("Please enter a valid response!!\n")
-        sys.stdout.write(RESET)
+        filt = ek_wallType_df['name'] == wallType_name
+        wallType_data = ek_wallType_df.loc[filt].to_dict(orient='records')[0]
+        if not wallType_data['is_used']:
+            continue
+        ek_attenuation = ek_wallType_df.loc[filt, 'attenuation'].values[0]
+        xiq_filt = xiq_wallType_df['name'] == wallType_name
+        xiq_match_df = xiq_wallType_df.loc[xiq_filt]
+        xiq_match_found = False
+        for wallType_id, wallType_info in xiq_match_df.iterrows():
+            if int(ek_attenuation) == int(wallType_info['attenuation']):
+                ek_wallType_df.loc[filt, 'xiq_wallType_id'] = wallType_info['id']
+                print(f"Wall Type {wallType_name} with attenuation {ek_attenuation} already exists in XIQ and will be used.")
+                xiq_match_found = True
+                break
+        if not xiq_match_found:
+            del wallType_data['is_used']
+            del wallType_data['wallType_id']
+            del wallType_data['xiq_wallType_id']
+            xiq_wall_type_id = x.createWallType(wallType_data)
+            if xiq_wall_type_id != 0:
+                log_msg = f"Wall Type {wallType_name} was successfully created."
+                sys.stdout.write(GREEN)
+                sys.stdout.write(log_msg+'\n\n')
+                sys.stdout.write(RESET)
+                logger.info(log_msg)
+            ek_wallType_df.loc[filt, 'xiq_wallType_id'] = xiq_wall_type_id
 
+# Dataframe of floor data
+ek_floor_df = pd.DataFrame(rawData['floors'])
+
+# EDIT wall data to use XIQ floor ids and wall type ids
+xiq_wall_data = {}
+for ek_floor_id in ek_wall_data:
+    xiq_floor_id = int(ek_floor_df.loc[ek_floor_df['floor_id'] == ek_floor_id, 'xiq_floor_id'].values[0])
+    if xiq_floor_id not in xiq_wall_data:
+        xiq_wall_data[xiq_floor_id] = []
+    for wall in ek_wall_data[ek_floor_id]:
+
+        filt = ek_wallType_df['wallType_id'] == wall['typeId']
+        wall['typeId'] = int(ek_wallType_df.loc[filt, 'xiq_wallType_id'].values[0])
+        xiq_wall_data[xiq_floor_id].append(wall)
+        
+
+# ADD walls to floors
+for xiq_floor_id, data in xiq_wall_data.items():
+    floor_name = ek_floor_df.loc[ek_floor_df['xiq_floor_id'] == xiq_floor_id, 'name'].values[0]
+    print(f"\nCreating walls for floor {floor_name}....\n")
+    sys.stdout.flush()
+    try:
+        wall_count = x.createWall(xiq_floor_id, data)
+    except Exception as e:
+        log_msg = f"Error occurred while creating wall for floor {floor_name}: {e}"
+        sys.stdout.write(RED)
+        sys.stdout.write(log_msg + '\n\n')
+        sys.stdout.write(RESET)
+        logger.error(log_msg)
+    else:
+        log_msg = f"Successfully created {wall_count} walls for floor {floor_name}"
+        sys.stdout.write(GREEN)
+        sys.stdout.write(log_msg + '\n\n')
+        sys.stdout.write(RESET)
+        logger.info(log_msg)
 
 # ADD APS TO FLOORS
-ek_floor_df = pd.DataFrame(rawData['floors'])
 ek_ap_df = pd.DataFrame(rawData['aps'])
 # change location_id to xiq_floor_id
 listOfFloors = list(ek_ap_df['location_id'].unique())
@@ -765,11 +858,14 @@ for ap_id, ap_info in ek_ap_df.iterrows():
             "latitude": 0,
             "longitude": 0
         },
-        "network_policy_id": np_id,
         "hostname": ap_info['name']
     }
+    if network_policy_add:
+        data["network_policy_id"] = np_id
     onboard_list.append(data)
 
+print("\nAdding APs to floors....\n")
+sys.stdout.flush()
 # Check number of APs onboarding
 if len(onboard_list) > 30:
     print("\nWith more the 30 APs onboarding, Long-running operation will be used.")

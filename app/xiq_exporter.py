@@ -4,6 +4,7 @@ import os
 import inspect
 import sys
 import json
+from cv2 import data
 import requests
 import pandas as pd
 current_dir = os.path.dirname(os.path.abspath(inspect.getfile(inspect.currentframe())))
@@ -100,9 +101,9 @@ class XIQ:
         for count in range(1, self.totalretries):
             try:
                 if payload:
-                    self.__put_api_call(url=url, payload=payload)
+                    response = self.__put_api_call(url=url, payload=payload)
                 else:
-                    self.__put_api_call(url=url)
+                    response = self.__put_api_call(url=url)
             except ValueError as e:
                 print(f"API to {info} failed attempt {count} of {self.totalretries} with {e}")
             except Exception as e:
@@ -118,8 +119,14 @@ class XIQ:
             print("failed to {}. Cannot continue to import".format(info))
             print("exiting script...")
             raise SystemExit
-        
-        return 'Success'
+        if 'error' in response:
+            if response['error_message']:
+                log_msg = (f"Status Code {response['error_id']}: {response['error_message']}")
+                logger.error(log_msg)
+                print(f"API Failed {info} with reason: {log_msg}")
+                print("Script is exiting...")
+                raise SystemExit
+        return response
 
     def __setup_lro_api_call(self, info, url, payload, lro):
         url = url + str(lro)
@@ -192,7 +199,7 @@ class XIQ:
             raise ValueError(log_msg)
         if response.status_code == 202:
             return "Success"
-        elif response.status_code != 200:
+        elif response.status_code != 200 and response.status_code != 201:
             log_msg = f"Error - HTTP Status Code: {str(response.status_code)}"
             logger.error(f"{log_msg}")
             try:
@@ -237,7 +244,12 @@ class XIQ:
                     logger.warning(f"\t\t{data['error_message']}")
                     raise Exception(data['error_message'])
                 raise ValueError(log_msg)
-        return response.status_code
+        try:
+            data = response.json()
+        except json.JSONDecodeError:
+            logger.error(f"Unable to parse json data - {url} - HTTP Status Code: {str(response.status_code)}")
+            raise ValueError("Unable to parse the data from json, script cannot proceed")
+        return data
 
     def __image_api_call(self, url, files):
         headers = self.headers.copy()
@@ -493,6 +505,29 @@ class XIQ:
         payload = json.dumps(data)
         response = self.__setup_post_api_call(info,url,payload)
         return response['id']
+
+
+    #Wall Types
+    def collectWallTypes(self):
+        info="gather wall types"
+        url = "{}/locations/wall/type".format(self.URL)
+        response = self.__setup_get_api_call(info,url)
+        return response
+
+    def createWallType(self, data):
+        info=f"create wall type '{data['name']}'"
+        url = "{}/locations/wall/type".format(self.URL)
+        payload = json.dumps(data)
+        response = self.__setup_post_api_call(info,url,payload)
+        return response['id']
+
+    #Add Walls to floor
+    def createWall(self, floor_id, walls):
+        info=f"create wall for floor '{floor_id}'"
+        url = "{}/locations/floor/{floor_id}/walls".format(self.URL, floor_id=floor_id)
+        payload = json.dumps({"walls": walls})
+        response = self.__setup_put_api_call(info,url,payload)
+        return len(response['data']['walls'])
 
     #Network Policies
     def checkNetworkPolicy(self, np_name):
