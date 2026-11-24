@@ -76,6 +76,62 @@ def checkNameLength(name, type):
     return name
 
 
+def handleFloorplanUpload(floor, xiq_instance):
+    if not floor['map_name']:
+        return True
+
+    print(f"Uploading {floor['map_name']} to XIQ.... ", end='')
+    sys.stdout.flush()
+    upload_result = xiq_instance.uploadFloorplan(floor['map_name'], floor['name'])
+
+    if isinstance(upload_result, dict) and upload_result.get("status") == "FILE_EXISTS":
+        print("File Already Exists")
+        response = yesNoLoop(f"\nFile '{floor['map_name']}' already exists on in XIQ. Would you like to use the existing file?")
+        if response == 'n':
+            validResponse = False
+            while validResponse != True:
+                new_filename = input(f"Please enter a new filename for the file (without extension) used on {floor['name']}: ")
+                if new_filename.lower() == 'quit':
+                    sys.stdout.write(RED)
+                    sys.stdout.write("script is exiting....\n")
+                    sys.stdout.write(RESET)
+                    raise SystemExit
+                elif not new_filename.strip():
+                    print("Please enter a valid filename.\n")
+                    continue
+
+                new_filename = new_filename.strip().strip('\'"')
+                original_ext = os.path.splitext(floor['map_name'])[1]
+                new_filename = new_filename + original_ext
+                old_filepath = imageFilePath + floor['map_name']
+                new_filepath = imageFilePath + new_filename
+
+                try:
+                    os.rename(old_filepath, new_filepath)
+                    floor['map_name'] = new_filename
+                    validResponse = True
+                    print(f"\nFile renamed to '{new_filename}'. Retrying upload....\n")
+                    print(f"Uploading {floor['map_name']} to XIQ.... ", end='')
+                    sys.stdout.flush()
+                    upload_result = xiq_instance.uploadFloorplan(floor['map_name'], floor['name'])
+                    if isinstance(upload_result, dict) and upload_result.get("status") == "FILE_EXISTS":
+                        sys.stdout.write(RED)
+                        sys.stdout.write(f"File '{new_filename}' also already exists in XIQ. Please use a different name.\n")
+                        sys.stdout.write(RESET)
+                        logger.error(f"File '{new_filename}' also exists in XIQ after rename")
+                        raise SystemExit
+                except FileNotFoundError:
+                    sys.stdout.write(RED)
+                    sys.stdout.write(f"Error: Could not find file '{floor['map_name']}' to rename.\n")
+                    sys.stdout.write(RESET)
+                    logger.error(f"File not found for rename: {old_filepath}")
+                    raise SystemExit
+
+    time.sleep(10)
+    print("Completed\n")
+    return True
+
+
 def getParentSite(building="new"):
     # Get Parent Site
     print("Each building needs to be part of a site in XIQ.")
@@ -636,11 +692,7 @@ if ekahau_building_exists == True:
             os.rename(oldFileName, newFileName)
 
         if floor['map_name']:
-            print(f"Uploading {floor['map_name']} to XIQ.... ", end='')
-            sys.stdout.flush()
-            x.uploadFloorplan(floor['map_name'],floor['name'])
-            time.sleep(10)
-            print("Completed\n")
+            handleFloorplanUpload(floor, x)
 
         
         # get data for floor
@@ -668,11 +720,7 @@ else:
             sys.stdout.write(RESET)
             raise SystemExit
         # upload floorplan image
-        print(f"Uploading {floor['map_name']} to XIQ.... ", end='')
-        sys.stdout.flush()
-        x.uploadFloorplan(floor['map_name'], floor['name'])
-        time.sleep(10)
-        print("Completed\n")
+        handleFloorplanUpload(floor, x)
         # get data for floor
         data = floor.copy()
         del data['associated_building_id']

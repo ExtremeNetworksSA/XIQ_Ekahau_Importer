@@ -10,7 +10,10 @@ _Issues and/or bug fixes may be reported on in the Issues for this repository._
 > 
 >   Ekahau AI Pro: 11.8.6 (requires 10 or later)
 >
->   ExtremeCloud IQ 25.13
+>   ExtremeCloud IQ 25.16
 
 ## Information
-There is now native functionality to import Ekahau files directly in the ExtremeCloudIQ UI. Information on how to use this can be viewed here. [Extreme Ekahau Import](Documentation/Extreme%20Ekahau%20Import.pdf) 
+There is now native functionality to import Ekahau files directly in the ExtremeCloudIQ UI. Information on how to use this can be viewed here. [Extreme Ekahau Import](Documentation/Extreme%20Ekahau%20Import.pdf)
+
+## Recent Updates
+**Wall Type & Wall Import**: The script now imports wall types and wall placements from Ekahau files. Wall construction types are automatically created in XIQ if they don't already exist, and wall positions are accurately placed on each floor based on the Ekahau survey data. 

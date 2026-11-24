@@ -258,7 +258,7 @@ class XIQ:
             response = requests.post(url, headers= headers, files=files)
         except HTTPError as http_err:
             logger.error(f'HTTP error occurred: {http_err} - on API {url}')
-            raise ValueError(f'HTTP error occurred: {http_err}') 
+            raise ValueError(f'HTTP error occurred: {http_err}')
         if response is None:
             log_msg = "ERROR: No response received from XIQ!"
             logger.error(log_msg)
@@ -273,6 +273,8 @@ class XIQ:
             else:
                 if 'error_message' in data:
                     logger.warning(f"\t\t{data['error_message']}")
+                    if 'image.with.same.name.exists' in data['error_message']:
+                        return {"status": "FILE_EXISTS", "error_message": data['error_message']}
                     raise Exception(data['error_message'])
             raise ValueError(log_msg)
         return 1
@@ -480,7 +482,7 @@ class XIQ:
         }
         for count in range(1, self.totalretries):
             try:
-                self.__image_api_call(url=url, files=files)
+                result = self.__image_api_call(url=url, files=files)
             except ValueError as e:
                 print(f"\nAPI to {info} failed attempt {count} of {self.totalretries} with {e}")
             except Exception as e:
@@ -490,6 +492,8 @@ class XIQ:
             except:
                 print(f"\nAPI to {info} failed attempt {count} of {self.totalretries} with unknown API error")
             else:
+                if isinstance(result, dict) and result.get("status") == "FILE_EXISTS":
+                    return result
                 success = 1
                 break
         if success != 1:
@@ -498,6 +502,7 @@ class XIQ:
             raise SystemExit
         else:
             logger.info(f"Successfully uploaded {filename} for {floorname}")
+            return 1
 
     def createFloor(self, data):
         info=f"create floor '{data['name']}'"
