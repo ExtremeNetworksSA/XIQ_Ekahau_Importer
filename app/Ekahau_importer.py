@@ -340,7 +340,7 @@ class Ekahau:
 
         # wall segments 
         for wallSegment_id, row in self.wallSegments_df.iterrows():
-            data = {'typeId': row['wallTypeId']}
+            data = {'type_id': row['wallTypeId']}
             # set walltype is_used flag to true
             wall_type_lookup = {wt['wallType_id']: wt for wt in self.EkahauData['wallTypes']}
             wall_type_id = row['wallTypeId']

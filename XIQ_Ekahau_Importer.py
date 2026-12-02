@@ -832,8 +832,8 @@ for ek_floor_id in ek_wall_data:
         xiq_wall_data[xiq_floor_id] = []
     for wall in ek_wall_data[ek_floor_id]:
 
-        filt = ek_wallType_df['wallType_id'] == wall['typeId']
-        wall['typeId'] = int(ek_wallType_df.loc[filt, 'xiq_wallType_id'].values[0])
+        filt = ek_wallType_df['wallType_id'] == wall['type_id']
+        wall['type_id'] = int(ek_wallType_df.loc[filt, 'xiq_wallType_id'].values[0])
         xiq_wall_data[xiq_floor_id].append(wall)
         
 
